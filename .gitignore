@@ -1,0 +1,8 @@
+/build/
+*.exe
+*.pdb
+.vs/
+.vscode/
+*.user
+checks*.txt
+fixed*.png
