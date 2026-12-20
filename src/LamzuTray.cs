@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Threading;
 using System.Drawing;
@@ -8,8 +8,51 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyInformationalVersion("1.0.0-beta.3")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyProduct("LamzuTray")]
 class MayaTray : ApplicationContext {
+    static bool english=Preference("English",System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName=="ru"?0:1,0,1)==1;
+    static string T(string ru,string en){return english?en:ru;}
+    const string Latest="https://github.com/meow-chik/LamzuTray/releases/latest";
+    bool automatic=Preference("CheckDaily",0,0,1)==1, checking, testing;
+    DateTime nextCheck;
+    static Version ReleaseVersion(Uri uri){
+        const string prefix="/meow-chik/LamzuTray/releases/tag/v";
+        Version v;
+        if(uri.Scheme!="https" || uri.Host!="github.com" || !uri.AbsolutePath.StartsWith(prefix) ||
+            !Version.TryParse(uri.AbsolutePath.Substring(prefix.Length),out v) || v.Build<0 || v.Revision>=0) return null;
+        return v;
+    }
+    static Version LatestVersion(){
+        var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create(Latest);
+        req.Method="HEAD";req.UserAgent="LamzuTray/1.0.0";req.Timeout=10000;
+        req.AllowAutoRedirect=false;
+        using(var response=(System.Net.HttpWebResponse)req.GetResponse()){
+            string loc=response.Headers["Location"];
+            if(string.IsNullOrEmpty(loc))return null;
+            return ReleaseVersion(new Uri(new Uri(Latest),loc));
+        }
+    }
+    async void CheckUpdates(bool manual){
+        if(checking || testing || closed || (!manual && (!automatic || DateTime.UtcNow<nextCheck)))return;
+        checking=true;
+        nextCheck=DateTime.UtcNow.AddDays(1);
+        Version version=null;
+        try{
+            Registry.SetValue(Prefs,"NextCheck",nextCheck.Ticks.ToString());
+            version=await System.Threading.Tasks.Task.Run(()=>LatestVersion());
+        } catch(Exception){} finally{checking=false;}
+        if(closed || (!manual && !automatic))return;
+        if(version==null){
+            if(manual)MessageBox.Show(T("Не удалось проверить обновления на GitHub.","Could not check GitHub for updates."),"LamzuTray");
+        }else if(version>new Version(1,0,0)){
+            if(MessageBox.Show(T("Доступна версия ","New version: ")+version+T(". Открыть GitHub?",". Open GitHub?"),"LamzuTray",MessageBoxButtons.YesNo)==DialogResult.Yes){
+                try{System.Diagnostics.Process.Start(Latest);}catch{MessageBox.Show(Latest);}
+            }
+        }else if(manual)MessageBox.Show(T("Установлена актуальная версия.","You’re up to date."),"LamzuTray");
+    }
+
     [DllImport("hid.dll")] static extern void HidD_GetHidGuid(out Guid guid);
     [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode)] static extern int CM_Get_Device_Interface_ListW(ref Guid guid,string id,[Out] char[] list,int len,int flags);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreateFile(string path,uint access,int share,IntPtr security,int mode,int flags,IntPtr template);
@@ -37,7 +80,7 @@ class MayaTray : ApplicationContext {
                 ushort[] caps=new ushort[32];
                 try { if(HidP_GetCaps(p,caps)!=0x110000) continue; }
                 finally { HidD_FreePreparsedData(p); }
-                diagnostic=(pid=="001e"?"Приёмник 8K":"USB-кабель")+" · PID "+pid;
+                diagnostic=(pid=="001e"?T("Приёмник 8K","8K receiver"):T("USB-кабель","USB cable"))+" · PID "+pid;
                 if(caps[1]!=65535 || caps[0]!=0 || caps[4]!=65) continue;
                 byte[] query=new byte[65]; query[3]=2; query[4]=2; query[6]=0x83;
                 if(!HidD_SetFeature(h,query,65)){diagnostic+=" Set "+Marshal.GetLastWin32Error();continue;}
@@ -62,10 +105,10 @@ class MayaTray : ApplicationContext {
     readonly NotifyIcon tray=new NotifyIcon();
     readonly ContextMenuStrip menu=new ContextMenuStrip();
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
-    readonly ToolStripLabel status=new ToolStripLabel("Подключение…");
+    readonly ToolStripLabel status=new ToolStripLabel(T("Подключение…","Connecting…"));
     const string RunKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
     bool busy,closed,warned;
-    string details="Идёт проверка…";
+    string details=T("Идёт проверка…","Checking…");
     static Icon Draw(string s,Color color){
         using(Bitmap bmp=new Bitmap(64,64))
         using(Graphics g=Graphics.FromImage(bmp))
@@ -173,14 +216,14 @@ class MayaTray : ApplicationContext {
         parent.Controls.Add(new Panel{BackColor=field,Bounds=new Rectangle(356,y,73,5)});
         parent.Controls.Add(new Panel{BackColor=field,Bounds=new Rectangle(356,y+28,73,6)});
         var plus=Key(parent,"+",429,y,34,34);
-        minus.AccessibleName="Уменьшить — "+name;plus.AccessibleName="Увеличить — "+name;
+        minus.AccessibleName=T("Уменьшить — ","Decrease — ")+name;plus.AccessibleName=T("Увеличить — ","Increase — ")+name;
         minus.Click+=(s,e)=>box.Value--;plus.Click+=(s,e)=>box.Value++;
         return box;
     }
     Form Settings(float scale=1){
-        var f=new Form{Text="LamzuTray   /   Настройки",Font=Face(15),AutoScaleMode=AutoScaleMode.None,
-            ClientSize=new Size(496,454),StartPosition=FormStartPosition.CenterScreen,
-            BackColor=Color.FromArgb(17,23,31),ForeColor=Color.White,ShowIcon=false,
+        var f=new Form{Text=T("LamzuTray   /   Настройки","LamzuTray   /   Settings"),Font=Face(15),AutoScaleMode=AutoScaleMode.None,
+            ClientSize=new Size(496,550),StartPosition=FormStartPosition.CenterScreen,
+            BackColor=Color.FromArgb(17,23,31),ForeColor=Color.White,ShowIcon=true,Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath),
             FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false};
         Caption(f,"MAYA X",26,19,250,39,28,Color.White,true);
         var state=Caption(f,"",28,59,314,26,14,muted);
@@ -192,24 +235,30 @@ class MayaTray : ApplicationContext {
         refreshPanel=()=>{
             int shown=level==-2 && keep?last:level;
             percent.Text=shown<0?"—":shown+"%";
-            state.Text=level==-2?"Нет связи"+(shown<0?"":"  ·  данные на "+stamp):
-                level<0?"Нет данных":(details.StartsWith("USB")?"USB-кабель":"Приёмник 8K")+(plugged?"  ·  Заряжается":"  ·  На связи");
+            state.Text=level==-2?T("Нет связи","Offline")+(shown<0?"":T("  ·  данные на ","  ·  last seen ")+stamp):
+                level<0?T("Нет данных","No data"):(details.StartsWith("USB")?T("USB-кабель","USB cable"):T("Приёмник 8K","8K receiver"))+(plugged?T("  ·  Заряжается","  ·  Charging"):T("  ·  На связи","  ·  Connected"));
             bar.BackColor=percent.ForeColor=level<0?muted:plugged?Color.DeepSkyBlue:level<=threshold?Color.Salmon:level<=30?Color.Gold:mint;
             bar.Width=track.Width*Math.Max(0,shown)/100;
         };
         f.Disposed+=(s,e)=>refreshPanel=null;
-        Caption(f,"Интервал обновления, с",28,132,285,34,16,Color.White);
-        Caption(f,"Порог низкого заряда, %",28,186,285,34,16,Color.White);
-        var interval=Stepper(f,132,seconds,5,300,"Интервал");
-        var low=Stepper(f,186,threshold,1,50,"Порог");
+        Caption(f,T("Интервал обновления, с","Refresh interval, seconds"),28,132,285,34,16,Color.White);
+        Caption(f,T("Порог низкого заряда, %","Low battery threshold, %"),28,186,285,34,16,Color.White);
+        var interval=Stepper(f,132,seconds,5,300,T("Интервал","Interval"));
+        var low=Stepper(f,186,threshold,1,50,T("Порог","Threshold"));
         f.Controls.Add(new Panel{Bounds=new Rectangle(30,240,436,1),BackColor=field});
-        var notify=new Toggle{Text="Уведомлять о низком заряде",Checked=alerts,Bounds=new Rectangle(28,255,438,34)};
-        var cache=new Toggle{Text="Показывать последний заряд без связи",Checked=keep,Bounds=new Rectangle(28,301,438,34)};
+        var notify=new Toggle{Text=T("Уведомлять о низком заряде","Notify me when the battery is low"),Checked=alerts,Bounds=new Rectangle(28,255,438,34)};
+        var cache=new Toggle{Text=T("Показывать последний заряд без связи","Show the last reading when offline"),Checked=keep,Bounds=new Rectangle(28,301,438,34)};
         f.Controls.AddRange(new Control[]{notify,cache});
-        f.Controls.Add(new Panel{Bounds=new Rectangle(30,354,436,1),BackColor=field});
-        Caption(f,"1.0.0  ·  Beta 3",28,382,148,40,13,muted);
-        var cancel=Key(f,"Отмена",204,382,112,40);
-        var ok=Key(f,"Сохранить",328,382,138,40,true);
+        f.Controls.Add(new Panel{Bounds=new Rectangle(30,450,436,1),BackColor=field});
+        var daily=new Toggle{Text=T("Искать обновления на GitHub раз в день","Check GitHub for updates daily"),Checked=automatic,Bounds=new Rectangle(28,347,438,34)};
+        f.Controls.Add(daily);
+        Caption(f,"Язык / Language",28,396,230,34,15,Color.White);
+        bool desired=english;
+        var lang=Key(f,desired?"English":"Русский",320,396,144,34);
+        lang.Click+=(s,e)=>{desired=!desired;lang.Text=desired?"English":"Русский";};
+        Caption(f,"v1.0.0",28,478,148,40,13,muted);
+        var cancel=Key(f,T("Отмена","Cancel"),204,478,112,40);
+        var ok=Key(f,T("Сохранить","Save"),328,478,138,40,true);
         cancel.DialogResult=DialogResult.Cancel;ok.DialogResult=DialogResult.OK;
         if(scale!=1){
             f.Scale(new SizeF(scale,scale));
@@ -219,13 +268,17 @@ class MayaTray : ApplicationContext {
         f.AcceptButton=ok; f.CancelButton=cancel;
         f.FormClosing+=(s,e)=>{
             if(f.DialogResult!=DialogResult.OK)return;
+            automatic=daily.Checked;
+            if(english!=desired){english=desired;LocalizeMenu();}
             seconds=(int)interval.Value;threshold=(int)low.Value;alerts=notify.Checked;keep=cache.Checked;
             try {
+                Registry.SetValue(Prefs,"English",english?1:0);
+                Registry.SetValue(Prefs,"CheckDaily",automatic?1:0);
                 Registry.SetValue(Prefs,"Interval",seconds);
                 Registry.SetValue(Prefs,"Low",threshold);
                 Registry.SetValue(Prefs,"Alerts",alerts?1:0);
                 Registry.SetValue(Prefs,"Cache",keep?1:0);
-            } catch(Exception ex){MessageBox.Show(ex.Message,"Не удалось сохранить настройки");}
+            } catch(Exception ex){MessageBox.Show(ex.Message,T("Не удалось сохранить настройки","Could not save settings"));}
             UpdateLevel();
         };
         return f;
@@ -233,8 +286,8 @@ class MayaTray : ApplicationContext {
     void ShowLevel(int n,bool c){
         if(n>=0){last=n;stamp=DateTime.Now.ToString("HH:mm");}
         int shown=n>=0?n:(keep && n==-2?last:-1);
-        string label=n==-2?"Нет связи"+(shown<0?"":" · было "+last+"% в "+stamp):
-            n<0?"Нет данных":n+"%"+(c?" · заряжается":"");
+        string label=n==-2?T("Нет связи","Offline")+(shown<0?"":T(" · было "," · last ")+last+T("% в ","% at ")+stamp):
+            n<0?T("Нет данных","No data"):n+"%"+(c?T(" · заряжается"," · charging"):"");
         level=n; plugged=c; if(refreshPanel!=null) refreshPanel();
         status.Text="MAYA X   "+label;
         tray.Text="Lamzu Maya X · "+label;
@@ -245,12 +298,12 @@ class MayaTray : ApplicationContext {
         if(n>threshold || c) warned=false;
         if(alerts && !warned && !c && n>=0 && n<=threshold){
             warned=true;
-            tray.ShowBalloonTip(5000,"Lamzu Maya X","Осталось "+n+"%. Подключи кабель для зарядки.",ToolTipIcon.Warning);
+            tray.ShowBalloonTip(5000,"Lamzu Maya X",T("Осталось ","Battery remaining: ")+n+T("%. Подключи кабель для зарядки.","%. Connect the charging cable."),ToolTipIcon.Warning);
         }
     }
     async void UpdateLevel(){
         if(busy || closed) return;
-        busy=true;
+        busy=true;CheckUpdates(false);
         bool c=false;
         int n=-1;
         try { n=await System.Threading.Tasks.Task.Run(()=>Read(out c)); }
@@ -258,21 +311,36 @@ class MayaTray : ApplicationContext {
         busy=false;
         if(closed) return;
         details=diagnostic;
-        if(details=="Open 5") details="Windows отказала в доступе к мыши (код 5). Закрой другие программы управления мышью и повтори проверку.";
-        if(details=="No device") details="Приёмник или кабель Maya X не обнаружен.";
+        if(details=="Open 5") details=T("Windows отказала в доступе к мыши (код 5). Закрой другие программы управления мышью и повтори проверку.","Windows denied access (code 5). Close other mouse utilities and retry.");
+        if(details=="No device") details=T("Приёмник или кабель Maya X не обнаружен.","MAYA X receiver or cable not found.");
         ShowLevel(n,c);
         timer.Interval=1000*(n<0?Math.Min(seconds,10):seconds);
     }
-    MayaTray(){
+    void LocalizeMenu(){
+        menu.Items[1].Text=T("Настройки…","Settings…");
+        menu.Items[3].Text=T("Обновить","Refresh");
+        menu.Items[4].Text=T("Запускать вместе с Windows","Start with Windows");
+        menu.Items[5].Text=T("Проверить обновления","Check for updates");
+        menu.Items[6].Text=T("Диагностика","Diagnostics");
+        menu.Items[7].Text=T("Выход","Exit");
+    }
+    MayaTray(bool test=false){
+        testing=test;
+        try {
+            long ticks;
+            if(long.TryParse(Registry.GetValue(Prefs,"NextCheck","") as string,out ticks))
+                nextCheck=new DateTime(ticks,DateTimeKind.Utc);
+        }catch{}
+        if(nextCheck>DateTime.UtcNow.AddDays(1))nextCheck=DateTime.MinValue;
         seconds=Preference("Interval",30,5,300);
         threshold=Preference("Low",15,1,50);
         alerts=Preference("Alerts",1,0,1)==1;
         keep=Preference("Cache",1,0,1)==1;
         menu.Items.Add(status);
-        menu.Items.Add("Настройки…",null,(s,e)=>{using(var f=Settings()) f.ShowDialog();});
+        menu.Items.Add(T("Настройки…","Settings…"),null,(s,e)=>{using(var f=Settings()) f.ShowDialog();});
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Обновить",null,(s,e)=>UpdateLevel());
-        var start=new ToolStripMenuItem("Запускать вместе с Windows");
+        menu.Items.Add(T("Обновить","Refresh"),null,(s,e)=>UpdateLevel());
+        var start=new ToolStripMenuItem(T("Запускать вместе с Windows","Start with Windows"));
         string command="\""+Application.ExecutablePath+"\"";
         try {start.Checked=command.Equals(Registry.GetValue(@"HKEY_CURRENT_USER\"+RunKey,"MayaTray",null));}
         catch {start.Enabled=false;}
@@ -283,11 +351,12 @@ class MayaTray : ApplicationContext {
                     else key.SetValue("MayaTray",command);
                     start.Checked=!start.Checked;
                 }
-            } catch(Exception ex){MessageBox.Show(ex.Message,"Автозагрузка");}
+            } catch(Exception ex){MessageBox.Show(ex.Message,T("Автозагрузка","Startup"));}
         };
         menu.Items.Add(start);
-        menu.Items.Add("Диагностика",null,(s,e)=>MessageBox.Show(status.Text+"\n\n"+details,"Lamzu Maya X"));
-        menu.Items.Add("Выход",null,(s,e)=>ExitThread());
+        menu.Items.Add(T("Проверить обновления","Check for updates"),null,(s,e)=>CheckUpdates(true));
+        menu.Items.Add(T("Диагностика","Diagnostics"),null,(s,e)=>MessageBox.Show(status.Text+"\n\n"+details,"Lamzu Maya X"));
+        menu.Items.Add(T("Выход","Exit"),null,(s,e)=>ExitThread());
         tray.ContextMenuStrip=menu;
         tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left) UpdateLevel();};
         ShowLevel(-1,false);
@@ -302,23 +371,29 @@ class MayaTray : ApplicationContext {
         base.ExitThreadCore();
     }
     [STAThread] static void Main(string[] args){
+        System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
         Application.EnableVisualStyles();
         if(args.Length>0 && args[0]=="--test"){
             byte[] sample={0,161,0,2,2,0,131,1,87};
             if(!Valid(sample)) throw new Exception();
             sample[8]=101;if(Valid(sample)) throw new Exception();
             sample[8]=0;sample[1]=4;if(Valid(sample)) throw new Exception();
-            using(var app=new MayaTray()){
+            if(ReleaseVersion(new Uri(Latest.Replace("latest","tag/v1.1.0")))!=new Version(1,1,0)
+                || ReleaseVersion(new Uri(Latest.Replace("latest","tag/v2.0.0-beta.1")))!=null)throw new Exception();
+            foreach(bool en in new[]{true,false}){
+            english=en;
+            using(var app=new MayaTray(true)){
+                app.seconds=30;app.threshold=15;app.alerts=app.keep=true;app.automatic=false;
                 foreach(int value in new[]{0,15,30,87,100,-1}) app.ShowLevel(value,true);
-                app.details="Приёмник 8K";app.ShowLevel(100,false);
+                app.details=T("Приёмник 8K","8K receiver");app.ShowLevel(100,false);
                 foreach(int pct in new[]{100,125,150}){
                     using(var f=app.Settings(pct/100f)){
                         f.ShowInTaskbar=false; f.StartPosition=FormStartPosition.Manual; f.Location=new Point(-5000,-5000); f.Show(); f.Update();
                         int tested=0;
                         foreach(Control item in f.Controls) if(item is Toggle){((Toggle)item).VerifyPaint();tested++;}
-                        if(tested!=2) throw new Exception("Missing switches");
+                        if(tested!=3) throw new Exception("Missing switches");
                         using(var bmp=new Bitmap(f.Width,f.Height)){
-                            f.DrawToBitmap(bmp,new Rectangle(Point.Empty,f.Size));bmp.Save("fixed"+pct+".png");
+                            f.DrawToBitmap(bmp,new Rectangle(Point.Empty,f.Size));bmp.Save((en?"en":"ru")+pct+".png");
                         }
                     }
                 }
@@ -328,12 +403,13 @@ class MayaTray : ApplicationContext {
                 app.last=-1;app.keep=true;app.ShowLevel(-2,false);
                 if(app.status.Text.Contains("%")) throw new Exception();
                 app.ShowLevel(on[8],false);app.ShowLevel(-2,false);
-                if(!app.status.Text.Contains("было 100%")) throw new Exception();
+                if(!app.status.Text.Contains(T("было 100%","last 100%"))) throw new Exception();
                 app.ShowLevel(95,false);
                 if(!app.status.Text.Contains("95%")) throw new Exception();
                 app.ExitThread();
             }
-            File.WriteAllText("checks3.txt","PASS: 72 switch repaints, settings, parser, offline, cache, reconnect");return;
+            }
+            File.WriteAllText("checks3.txt","PASS: EN/RU, update URLs, 216 switch repaints, settings, parser, offline, cache, reconnect");return;
         }
         bool first;
         using(var mutex=new Mutex(true,@"Local\LamzuMayaTray373E",out first)){
